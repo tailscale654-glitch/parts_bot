@@ -272,7 +272,7 @@ async def sign_in(page, base_url: str, login: str, password: str) -> None:
         try:
             await page.wait_for_url(lambda url: "/auth" not in url, timeout=30_000)
         except PwTimeout as e:
-            error = CarsaleError(login_failed_text(await _page_says(page, JS_LOGIN_ERROR)))
+            error = CarsaleError(login_failed_text(await page_says(page, JS_LOGIN_ERROR)))
             try:
                 error.screenshot = await page.screenshot(full_page=False)  # пароль на экране — точками
             except Exception:
@@ -281,9 +281,15 @@ async def sign_in(page, base_url: str, login: str, password: str) -> None:
     logger.info("CarSale: вход выполнен")
 
 
+def js_messages(words: str) -> str:
+    """Скрипт для page.evaluate: видимые надписи (до 3), где есть одно из слов regex `words`."""
+    return JS_MESSAGES.replace("%WORDS%", words)
+
+
 # что CarSale написал на странице входа: «Неверный логин или пароль», «Учётная запись заблокирована»…
-JS_LOGIN_ERROR = r"""() => {
-  const words = /невер|неправ|ошиб|заблок|блокир|не найден|не существ|попыт|недоступ|истек|истёк|incorrect|invalid|wrong|error|blocked/i;
+LOGIN_WORDS = "невер|неправ|ошиб|заблок|блокир|не найден|не существ|попыт|недоступ|истек|истёк|incorrect|invalid|wrong|error|blocked"
+JS_MESSAGES = r"""() => {
+  const words = /%WORDS%/i;
   const seen = [];
   for (const el of document.querySelectorAll('body *')) {
     if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA', 'OPTION'].includes(el.tagName)) continue;
@@ -294,9 +300,10 @@ JS_LOGIN_ERROR = r"""() => {
   }
   return seen.slice(0, 3).join(' / ');
 }"""
+JS_LOGIN_ERROR = js_messages(LOGIN_WORDS)
 
 
-async def _page_says(page, script: str) -> str:
+async def page_says(page, script: str) -> str:
     try:
         return str(await page.evaluate(script) or "").strip()[:300]
     except Exception:

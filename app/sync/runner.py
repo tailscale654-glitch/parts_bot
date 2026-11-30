@@ -221,7 +221,7 @@ async def process_sales(session_factory: async_sessionmaker, cfg: SyncConfig, bo
             status = "done" if result.saved else "dry"
             message, shot = result.message, result.screenshot
         except AfterSaveError as e:
-            status, message = "unknown", str(e)
+            status, message, shot = "unknown", str(e), getattr(e, "screenshot", b"")
         except CarsaleError as e:
             message, shot = str(e), getattr(e, "screenshot", b"")
         except Exception as e:

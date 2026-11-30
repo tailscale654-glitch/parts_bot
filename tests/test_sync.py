@@ -262,3 +262,24 @@ def test_orders_tab_is_looked_up_in_parts_list_first():
 
     # CarSale перенёс «Заказы запчастей» из «Перемещение» в «Список запчастей / Расход»
     assert ORDER_PAGES[0] == "/spare-parts/parts-list?tab=part_orders" and "/spare-parts/movement" in ORDER_PAGES
+
+
+async def test_after_save_error_sends_its_screenshot(factory, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("CARSALE_ORDERS", "on")
+    await complete(factory, await ready_order(factory))
+    error = AfterSaveError("После «Сохранить» форма не закрылась, CarSale пишет: «Заполните поле»")
+    error.screenshot = b"png"
+    photos = []
+
+    class Bot:
+        async def send_photo(self, chat_id, photo, caption=None):
+            photos.append((chat_id, caption))
+
+    async def submitter(req, cfg, save):
+        raise error
+
+    await process_sales(factory, CFG, Bot(), SimpleNamespace(admin_ids={7}), submitter)
+    assert [o.status for o in await ops(factory)] == ["unknown"]
+    assert photos and photos[0][0] == 7 and "Заполните поле" in photos[0][1]  # скриншот ушёл админу

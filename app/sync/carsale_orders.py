@@ -22,7 +22,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from app.sync.carsale import CarsaleError, open_page, sign_in
+from app.sync.carsale import CarsaleError, js_messages, open_page, page_says, sign_in
 from app.utils.names import dealer_key
 
 logger = logging.getLogger(__name__)
@@ -99,6 +99,11 @@ async def _click_visible(page, text: str) -> None:
         await button.last.click()
         return
     await page.locator(f"*:visible:text-matches('{re.escape(text)}')").last.click()
+
+
+# что CarSale пишет, когда не сохраняет форму: «Заполните обязательные поля», «Недостаточно на складе»…
+JS_FORM_ERROR = js_messages("обязател|заполн|ошибк|недостат|невер|некоррект|не может|не удалось|превыш|"
+                            "нет в наличии|укажите|required|invalid|error|failed")
 
 
 # где CarSale держит вкладку «Заказы запчастей»: с ноября 2026 — «Список запчастей / Расход»,
@@ -273,8 +278,15 @@ async def submit_sale(req: SaleRequest, login: str, password: str, base_url: str
                 await page.get_by_role("button", name="Сохранить", exact=True).last.wait_for(state="hidden",
                                                                                              timeout=20_000)
             except PwTimeout as e:
-                raise AfterSaveError("После «Сохранить» форма не закрылась — проверьте в CarSale, записался ли "
-                                     f"заказ (Примечание: «{req.note}»)") from e
+                said = await page_says(page, JS_FORM_ERROR)
+                error = AfterSaveError("После «Сохранить» форма не закрылась"
+                                       + (f", CarSale пишет: «{said}»" if said else "")
+                                       + f" — проверьте в CarSale, записался ли заказ (Примечание: «{req.note}»)")
+                try:
+                    error.screenshot = await page.screenshot(full_page=False)  # что было на экране после «Сохранить»
+                except Exception:
+                    pass
+                raise error from e
             await asyncio.sleep(1)
             return SaleResult(saved=True, screenshot=shot, message="Записано в CarSale: " + summary)
         finally:
