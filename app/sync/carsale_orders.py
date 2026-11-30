@@ -102,7 +102,7 @@ async def _click_visible(page, text: str) -> None:
 
 
 # что CarSale пишет, когда не сохраняет форму: «Заполните обязательные поля», «Недостаточно на складе»…
-JS_FORM_ERROR = js_messages("обязател|заполн|ошибк|недостат|невер|некоррект|не может|не удалось|превыш|"
+JS_FORM_ERROR = js_messages("выберите|обязател|заполн|ошибк|недостат|невер|некоррект|не может|не удалось|превыш|"
                             "нет в наличии|укажите|required|invalid|error|failed")
 
 
@@ -141,25 +141,39 @@ async def _choose_dealer(page, req: SaleRequest) -> None:
     await _wait(page)
 
 
-async def _choose_client(page, req: SaleRequest) -> str:
-    """Найти клиента по имени и телефону или добавить нового. → «найден» / «добавлен»."""
-    await _click_visible(page, "Выберите клиента")
-    await _wait(page)
+async def _pick_listed_client(page, req: SaleRequest) -> bool:
+    """В открытом списке клиентов найти клиента по имени и кликнуть строку с его телефоном."""
     search = page.get_by_placeholder(re.compile("Поиск по имени"))
     await search.fill(req.client_name[:40])
     await _wait(page, 1500)
     tail = phone_digits(req.client_phone)
-    if tail:
-        # строка клиента: «Имя / Физ. лицо · +998 90 123 45 67» — сравниваем по цифрам телефона
-        candidates = page.locator("div, li, button").filter(has_text=re.compile("лицо"))
-        count = await candidates.count()
-        for i in range(count - 1, -1, -1):  # с конца — самые вложенные элементы
-            item = candidates.nth(i)
-            text = await item.inner_text()
-            if len(text) < 200 and phone_digits(text) == tail and "Добавить клиента" not in text:
-                await item.click()
-                await _wait(page)
-                return "найден"
+    if not tail:
+        return False
+    # строка клиента: «Имя / Физ. лицо · +998 90 123 45 67» — сравниваем по цифрам телефона
+    candidates = page.locator("div, li, button").filter(has_text=re.compile("лицо"))
+    count = await candidates.count()
+    for i in range(count - 1, -1, -1):  # с конца — самые вложенные элементы
+        item = candidates.nth(i)
+        text = await item.inner_text()
+        if len(text) < 200 and phone_digits(text) == tail and "Добавить клиента" not in text:
+            await item.click()
+            await _wait(page)
+            return True
+    return False
+
+
+def _client_field(page):
+    """Кнопка поля «Клиент» в форме заказа (на ней «Выберите клиента» или имя клиента)."""
+    return page.locator("label").filter(has_text=re.compile(r"^\s*Клиент")) \
+        .locator("xpath=following-sibling::div[1]//button").first
+
+
+async def _choose_client(page, req: SaleRequest) -> str:
+    """Найти клиента по имени и телефону или добавить нового. → «найден» / «добавлен»."""
+    await _click_visible(page, "Выберите клиента")
+    await _wait(page)
+    if await _pick_listed_client(page, req):
+        return "найден"
     # не нашли — «Добавить клиента»: Физ. лицо, имя, телефон
     await _click_visible(page, "Добавить клиента")
     await _wait(page)
@@ -177,6 +191,13 @@ async def _choose_client(page, req: SaleRequest) -> str:
     await _wait(page, 1500)
     if await page.get_by_text("Выберите клиента", exact=True).count():
         raise CarsaleError("CarSale не принял нового клиента (проверьте имя и телефон)")
+    # CarSale (с 1.2.9x) показывает нового клиента в поле, но в заказ его не выбирает — при «Сохранить»
+    # пишет «Выберите клиента». Поэтому открываем список ещё раз и выбираем только что добавленного.
+    await _client_field(page).click()
+    await _wait(page)
+    if not await _pick_listed_client(page, req):
+        raise CarsaleError("Клиент добавлен в CarSale, но не нашёлся в списке для выбора — "
+                           "нажмите «Повторить»: теперь бот найдёт его среди существующих")
     return "добавлен"
 
 
