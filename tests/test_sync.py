@@ -246,3 +246,19 @@ def test_columns_found_by_header_name():
     assert pick_columns([c for c in cells if c != "2 партии"][:-1], column_indexes(old))[2] == "2803101V6571"
     with pytest.raises(CarsaleError, match="изменил таблицу"):
         column_indexes(new[:5])
+
+
+def test_login_failed_text_says_what_carsale_showed():
+    from app.sync.carsale import CarsaleError, login_failed_text
+
+    text = login_failed_text("Неверный логин или пароль")
+    assert "CarSale ответил: «Неверный логин или пароль»" in text and "CARSALE_LOGIN" in text
+    assert "см. скриншот" in login_failed_text("")  # ошибки на странице нет — подсказываем смотреть скриншот
+    assert CarsaleError("x").screenshot == b""  # по умолчанию без скриншота — уведомление уйдёт текстом
+
+
+def test_orders_tab_is_looked_up_in_parts_list_first():
+    from app.sync.carsale_orders import ORDER_PAGES
+
+    # CarSale перенёс «Заказы запчастей» из «Перемещение» в «Список запчастей / Расход»
+    assert ORDER_PAGES[0] == "/spare-parts/parts-list?tab=part_orders" and "/spare-parts/movement" in ORDER_PAGES

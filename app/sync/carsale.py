@@ -43,7 +43,9 @@ ROWS_PER_PAGE = "1000"
 
 
 class CarsaleError(Exception):
-    """Понятная человеку причина, почему синхронизация не удалась."""
+    """Понятная человеку причина, почему синхронизация не удалась. screenshot — что было на экране (если сняли)."""
+
+    screenshot: bytes = b""
 
 
 @dataclass
@@ -270,8 +272,43 @@ async def sign_in(page, base_url: str, login: str, password: str) -> None:
         try:
             await page.wait_for_url(lambda url: "/auth" not in url, timeout=30_000)
         except PwTimeout as e:
-            raise CarsaleError("CarSale не пустил: проверьте CARSALE_LOGIN и CARSALE_PASSWORD") from e
+            error = CarsaleError(login_failed_text(await _page_says(page, JS_LOGIN_ERROR)))
+            try:
+                error.screenshot = await page.screenshot(full_page=False)  # пароль на экране — точками
+            except Exception:
+                pass
+            raise error from e
     logger.info("CarSale: вход выполнен")
+
+
+# что CarSale написал на странице входа: «Неверный логин или пароль», «Учётная запись заблокирована»…
+JS_LOGIN_ERROR = r"""() => {
+  const words = /невер|неправ|ошиб|заблок|блокир|не найден|не существ|попыт|недоступ|истек|истёк|incorrect|invalid|wrong|error|blocked/i;
+  const seen = [];
+  for (const el of document.querySelectorAll('body *')) {
+    if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA', 'OPTION'].includes(el.tagName)) continue;
+    const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!own || own.length > 200 || !words.test(own) || !el.getClientRects().length) continue;
+    if (!seen.includes(own)) seen.push(own);
+  }
+  return seen.slice(0, 3).join(' / ');
+}"""
+
+
+async def _page_says(page, script: str) -> str:
+    try:
+        return str(await page.evaluate(script) or "").strip()[:300]
+    except Exception:
+        return ""
+
+
+def login_failed_text(page_text: str) -> str:
+    """Текст для админов, когда CarSale не пустил: что написал CarSale и что проверить."""
+    said = f"CarSale ответил: «{page_text}»." if page_text else \
+        "Ошибки на странице входа нет — CarSale долго не отвечал или после входа просит что-то ещё (см. скриншот)."
+    return ("CarSale не пустил. " + said + " Проверьте, что с логином и паролем из CARSALE_LOGIN и CARSALE_PASSWORD "
+            "можно войти на app.carsale.uz вручную (этот же логин нужен и для синхронизации остатков).")
 
 
 async def open_page(page, base_url: str, path: str, login: str, password: str) -> None:

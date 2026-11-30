@@ -1,4 +1,4 @@
-"""Запись продаж бота в CarSale: «Перемещение → Заказы запчастей → Оформить заказ».
+"""Запись продаж бота в CarSale: «Список запчастей / Расход → Заказы запчастей → Оформить заказ».
 
 Когда заказ в боте получает статус «Выдан», бот ставит его в очередь (таблица carsale_ops),
 а сервис sync открывает CarSale и оформляет заказ: дилер, клиент (находит по телефону или
@@ -99,6 +99,31 @@ async def _click_visible(page, text: str) -> None:
         await button.last.click()
         return
     await page.locator(f"*:visible:text-matches('{re.escape(text)}')").last.click()
+
+
+# где CarSale держит вкладку «Заказы запчастей»: с ноября 2026 — «Список запчастей / Расход»,
+# раньше была в «Перемещение» (оставляем запасным вариантом, если CarSale вернёт как было)
+ORDER_PAGES = ("/spare-parts/parts-list?tab=part_orders", "/spare-parts/movement")
+
+
+async def _open_orders_tab(page, base_url: str, login: str, password: str) -> None:
+    """Открыть вкладку «Заказы запчастей»: на первой странице из ORDER_PAGES, где она есть."""
+    from playwright.async_api import TimeoutError as PwTimeout
+
+    for path in ORDER_PAGES:
+        await open_page(page, base_url, path, login, password)
+        await _dismiss_tour(page)
+        tab = page.get_by_role("button", name=re.compile("Заказы запчастей")).first  # «Заказы запчастей 45»
+        try:
+            await tab.wait_for(state="visible", timeout=10_000)
+        except PwTimeout:
+            continue
+        await tab.click()
+        await _wait(page, 2000)
+        await _dismiss_tour(page)  # обучение может начаться и на вкладке
+        return
+    raise CarsaleError("Не нашёл вкладку «Заказы запчастей» ни в «Список запчастей / Расход», ни в «Перемещение» — "
+                       "похоже, CarSale опять поменял меню")
 
 
 async def _choose_dealer(page, req: SaleRequest) -> None:
@@ -212,14 +237,9 @@ async def submit_sale(req: SaleRequest, login: str, password: str, base_url: str
             page = await (await browser.new_context(locale="ru-RU", viewport={"width": 1500, "height": 1100})).new_page()
             page.set_default_timeout(30_000)
             await sign_in(page, base_url, login, password)  # каждая запись — новый браузер и новый вход
-            step = "открыть «Перемещение»"
+            step = "вкладка «Заказы запчастей»"
             try:
-                await open_page(page, base_url, "/spare-parts/movement", login, password)
-                await _dismiss_tour(page)
-                step = "вкладка «Заказы запчастей»"
-                await _click_visible(page, "Заказы запчастей")
-                await _wait(page, 2000)
-                await _dismiss_tour(page)  # обучение может начаться и на вкладке
+                await _open_orders_tab(page, base_url, login, password)
                 step = "кнопка «Оформить заказ»"
                 await _click_visible(page, "Оформить заказ")
                 await _wait(page, 1200)
